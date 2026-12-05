@@ -51,9 +51,10 @@ def read_archive(upload):
     if upload.size > MAX_ARCHIVE_BYTES:
         raise ValueError("ZIP is larger than the 25 MB limit.")
     chunks = []
+    accepted_files = 0
     with zipfile.ZipFile(io.BytesIO(upload.getvalue())) as archive:
         for info in archive.infolist():
-            if len(chunks) >= MAX_FILES:
+            if accepted_files >= MAX_FILES:
                 break
             if info.is_dir() or info.file_size > MAX_FILE_BYTES or not safe_name(info.filename):
                 continue
@@ -66,6 +67,7 @@ def read_archive(upload):
                 continue
             if not content.strip():
                 continue
+            accepted_files += 1
             if suffix == ".py":
                 chunks.extend(python_chunks(info.filename, content))
             else:
@@ -85,10 +87,17 @@ if st.button("Search codebase", type="primary", disabled=not (archive and questi
             st.error("No supported source files were found in this ZIP.")
             st.stop()
         docs = [c["path"] + " " + c["label"] + "\n" + c["text"] for c in chunks]
-        vectorizer = TfidfVectorizer(ngram_range=(1, 2), stop_words="english", max_features=50000)
-        matrix = vectorizer.fit_transform(docs)
+        try:
+            vectorizer = TfidfVectorizer(ngram_range=(1, 2), stop_words="english", max_features=50000)
+            matrix = vectorizer.fit_transform(docs)
+        except ValueError:
+            st.error("The uploaded files did not contain enough searchable words to build an index.")
+            st.stop()
         query_vec = vectorizer.transform([question])
         scores = cosine_similarity(query_vec, matrix).ravel()
+        if not scores.any():
+            st.warning("No lexical overlap was found. Try using names of files, functions, classes, or technologies from the repository.")
+            st.stop()
         ranked = scores.argsort()[::-1][:5]
         st.success(f"Indexed {len(chunks)} code chunks. Showing up to five relevant results.")
         for rank, idx in enumerate(ranked, 1):
